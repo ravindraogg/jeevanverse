@@ -1,0 +1,22 @@
+{
+  "model_version": "doccls-v2.0.0",
+  "classes": [
+    "bill",
+    "discharge",
+    "prescription",
+    "id",
+    "other"
+  ],
+  "selected_mode": "single:visual_efficientnet_b0",
+  "weights": {
+    "visual_efficientnet_b0": 1.0,
+    "visual_convnext_tiny": 0.0,
+    "layout_logreg": 0.0
+  },
+  "temperatures": {
+    "visual_efficientnet_b0": 0.5,
+    "visual_convnext_tiny": 0.5,
+    "layout_logreg": 0.6
+  },
+  "fusion_improved_over_best_single": false
+}

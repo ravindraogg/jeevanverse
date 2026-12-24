@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #f1f5f9;
+  --surface-card: #ffffff;
+  --border-subtle: #e2e8f0;
+  --text-ink: #0f172a;
+  --accent-primary: #0f766e;
+}
+
+.dark {
+  --bg-canvas: #0b1120;
+  --surface-card: #111827;
+  --border-subtle: #1f2937;
+  --text-ink: #f8fafc;
+  --accent-primary: #14b8a6;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-ink);
+  font-feature-settings: "tnum" 1;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+@keyframes pulseEdge {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.graph-edge-animated {
+  stroke-dasharray: 6 6;
+  animation: pulseEdge 1.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-edge-animated {
+    animation: none;
+  }
+}

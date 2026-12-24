@@ -1,0 +1,465 @@
+{
+  "model_version": "doccls-v2.0.0",
+  "dataset_report": {
+    "total_pages": 286,
+    "total_claims": 60,
+    "label_mode": "verified_csv",
+    "class_distribution": {
+      "bill": 72,
+      "discharge": 60,
+      "prescription": 60,
+      "id": 60,
+      "other": 34
+    },
+    "source_distribution": {
+      "pdf": 144,
+      "jpg": 142
+    },
+    "missing_classes": [],
+    "unlabeled_page_count": 0,
+    "missing_files": [],
+    "duplicate_hashes_across_claims": {},
+    "issues": [],
+    "is_valid_for_production": true
+  },
+  "selected_model": {
+    "model_name": "single:visual_efficientnet_b0",
+    "n_samples": 61,
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
+    "weighted_f1": 1.0,
+    "roc_auc_ovr_macro": 1.0,
+    "ece": 0.12936,
+    "brier_score": 0.04302,
+    "confusion_matrix": [
+      [
+        18,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        12,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        12,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        12,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        7
+      ]
+    ],
+    "classification_report": {
+      "bill": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 18.0
+      },
+      "discharge": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 12.0
+      },
+      "prescription": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 12.0
+      },
+      "id": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 12.0
+      },
+      "other": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 7.0
+      },
+      "accuracy": 1.0,
+      "macro avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 61.0
+      },
+      "weighted avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 61.0
+      }
+    },
+    "by_source_type": {
+      "jpg": {
+        "n_samples": 31,
+        "accuracy": 1.0,
+        "macro_f1": 1.0
+      },
+      "pdf": {
+        "n_samples": 30,
+        "accuracy": 1.0,
+        "macro_f1": 1.0
+      }
+    }
+  },
+  "branch_comparisons": {
+    "visual_efficientnet_b0": {
+      "model_name": "visual_efficientnet_b0",
+      "n_samples": 61,
+      "accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0,
+      "roc_auc_ovr_macro": 1.0,
+      "ece": 0.12936,
+      "brier_score": 0.04302,
+      "confusion_matrix": [
+        [
+          18,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          12,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          12,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          7
+        ]
+      ],
+      "classification_report": {
+        "bill": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 18.0
+        },
+        "discharge": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 12.0
+        },
+        "prescription": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 12.0
+        },
+        "id": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 12.0
+        },
+        "other": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 7.0
+        },
+        "accuracy": 1.0,
+        "macro avg": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 61.0
+        },
+        "weighted avg": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 61.0
+        }
+      },
+      "by_source_type": {
+        "jpg": {
+          "n_samples": 31,
+          "accuracy": 1.0,
+          "macro_f1": 1.0
+        },
+        "pdf": {
+          "n_samples": 30,
+          "accuracy": 1.0,
+          "macro_f1": 1.0
+        }
+      }
+    },
+    "visual_convnext_tiny": {
+      "model_name": "visual_convnext_tiny",
+      "n_samples": 61,
+      "accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0,
+      "roc_auc_ovr_macro": 1.0,
+      "ece": 0.01859,
+      "brier_score": 0.00154,
+      "confusion_matrix": [
+        [
+          18,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          12,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          12,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          12,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          7
+        ]
+      ],
+      "classification_report": {
+        "bill": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 18.0
+        },
+        "discharge": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 12.0
+        },
+        "prescription": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 12.0
+        },
+        "id": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 12.0
+        },
+        "other": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 7.0
+        },
+        "accuracy": 1.0,
+        "macro avg": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 61.0
+        },
+        "weighted avg": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 61.0
+        }
+      },
+      "by_source_type": {
+        "jpg": {
+          "n_samples": 31,
+          "accuracy": 1.0,
+          "macro_f1": 1.0
+        },
+        "pdf": {
+          "n_samples": 30,
+          "accuracy": 1.0,
+          "macro_f1": 1.0
+        }
+      }
+    },
+    "layout_logreg": {
+      "model_name": "layout_logreg",
+      "n_samples": 61,
+      "accuracy": 0.80328,
+      "macro_f1": 0.73045,
+      "weighted_f1": 0.72287,
+      "roc_auc_ovr_macro": 0.92395,
+      "ece": 0.13125,
+      "brier_score": 0.33169,
+      "confusion_matrix": [
+        [
+          18,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          5,
+          0,
+          7,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          12,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          12,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          7
+        ]
+      ],
+      "classification_report": {
+        "bill": {
+          "precision": 0.782608695652174,
+          "recall": 1.0,
+          "f1-score": 0.8780487804878049,
+          "support": 18.0
+        },
+        "discharge": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1-score": 0.0,
+          "support": 12.0
+        },
+        "prescription": {
+          "precision": 0.631578947368421,
+          "recall": 1.0,
+          "f1-score": 0.7741935483870968,
+          "support": 12.0
+        },
+        "id": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 12.0
+        },
+        "other": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 7.0
+        },
+        "accuracy": 0.8032786885245902,
+        "macro avg": {
+          "precision": 0.6828375286041191,
+          "recall": 0.8,
+          "f1-score": 0.7304484657749803,
+          "support": 61.0
+        },
+        "weighted avg": {
+          "precision": 0.6666541621337735,
+          "recall": 0.8032786885245902,
+          "f1-score": 0.7228721414659942,
+          "support": 61.0
+        }
+      },
+      "by_source_type": {
+        "jpg": {
+          "n_samples": 31,
+          "accuracy": 0.77419,
+          "macro_f1": 0.5914
+        },
+        "pdf": {
+          "n_samples": 30,
+          "accuracy": 0.83333,
+          "macro_f1": 0.62602
+        }
+      }
+    }
+  },
+  "fusion_config": {
+    "model_version": "doccls-v2.0.0",
+    "classes": [
+      "bill",
+      "discharge",
+      "prescription",
+      "id",
+      "other"
+    ],
+    "selected_mode": "single:visual_efficientnet_b0",
+    "weights": {
+      "visual_efficientnet_b0": 1.0,
+      "visual_convnext_tiny": 0.0,
+      "layout_logreg": 0.0
+    },
+    "temperatures": {
+      "visual_efficientnet_b0": 0.5,
+      "visual_convnext_tiny": 0.5,
+      "layout_logreg": 0.6
+    },
+    "fusion_improved_over_best_single": false
+  }
+}

@@ -1,0 +1,52 @@
+# Starr Claims Document Intelligence V2 — Training & Evaluation Configuration
+
+model_version: "doccls-v2.0.0"
+
+classes:
+  - bill
+  - discharge
+  - prescription
+  - id
+  - other
+
+dataset:
+  dataset_dir: "./dataset"
+  labels_csv: "./dataset/labels.csv"
+  cache_dir: "./ml/cache/pages"
+  ocr_cache_dir: "./ml/cache/ocr"
+  manifest_path: "./ml/artifacts_v2/dataset_manifest.json"
+  render_dpi: 150
+  val_ratio: 0.2
+  test_ratio: 0.0
+  seed: 42
+  experimental_silver_labels: false
+
+visual:
+  backbone: "efficientnet_b0"       # options: efficientnet_b0, convnext_tiny
+  image_size: 256
+  batch_size: 16
+  num_workers: 2
+  freeze_epochs: 3
+  total_epochs: 20
+  head_lr: 1.0e-3
+  backbone_lr: 1.0e-4
+  weight_decay: 1.0e-2
+  early_stopping_patience: 5
+  class_weighted_loss: true
+  use_pretrained: true
+  pad_fill_rgb: [255, 255, 255]
+
+ocr:
+  lang: "en"
+  word_ngram_range: [1, 2]
+  char_ngram_range: [3, 5]
+  max_word_features: 8000
+  max_char_features: 12000
+  min_df: 1
+
+fusion:
+  optimize_weights: true
+  uncertainty_threshold: 0.65
+  margin_threshold: 0.15
+
+output_dir: "./ml/artifacts_v2"
