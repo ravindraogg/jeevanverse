@@ -14,12 +14,9 @@ __pycache__/
 coverage/
 uploads/
 data/private/
-*.sqlite3
-*.db
 *.zip
 backend/storage/
 ml/cache/
 ml/artifacts/
 *.pt
-.DS_Store
 dataset/claims/
