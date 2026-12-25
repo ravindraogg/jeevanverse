@@ -1,7 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
-import { api, AuthMeResponse, setActiveClientRole, UserRole } from "@/lib/api/client";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import {
+  api,
+  AuthMeResponse,
+  clearStoredToken,
+  getStoredToken,
+  UserRole,
+} from "@/lib/api/client";
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   officer: "Claims Officer",
@@ -19,29 +25,13 @@ export const ROLE_DEFAULT_ROUTE: Record<UserRole, string> = {
   auditor: "/audit",
 };
 
-const DEFAULT_PERMS: Record<UserRole, string[]> = {
-  officer: ["claims:read", "claims:create", "claims:decide", "fraud:review", "policies:read"],
-  senior_reviewer: [
-    "claims:read",
-    "claims:create",
-    "claims:decide",
-    "claims:override",
-    "fraud:review",
-    "audit:read",
-    "policies:read",
-  ],
-  ops_manager: ["claims:read", "claims:create", "metrics:read", "audit:read", "policies:read"],
-  integration_admin: ["soap:read", "soap:retry", "metrics:read"],
-  auditor: ["claims:read", "audit:read", "policies:read", "metrics:read"],
-};
-
 interface RoleContextValue {
   role: UserRole;
   isAuthenticated: boolean;
   ready: boolean;
   actor: AuthMeResponse | null;
-  signInAs: (role: UserRole) => void;
-  signOut: () => void;
+  signIn: (username: string, password: string) => Promise<AuthMeResponse>;
+  signOut: () => Promise<void>;
   hasPermission: (perm: string) => boolean;
 }
 
@@ -50,8 +40,10 @@ const RoleContext = createContext<RoleContextValue>({
   isAuthenticated: false,
   ready: false,
   actor: null,
-  signInAs: () => {},
-  signOut: () => {},
+  signIn: async () => {
+    throw new Error("RoleProvider is not mounted");
+  },
+  signOut: async () => {},
   hasPermission: () => false,
 });
 
@@ -61,54 +53,76 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [actor, setActor] = useState<AuthMeResponse | null>(null);
 
-  useEffect(() => {
-    const saved = window.sessionStorage.getItem("starr_role") as UserRole | null;
-    if (saved && saved in ROLE_LABELS) {
-      setActiveClientRole(saved);
-      setRoleState(saved);
-      setIsAuthenticated(true);
-    }
-    setReady(true);
+  const resetSession = useCallback(() => {
+    clearStoredToken();
+    setActor(null);
+    setIsAuthenticated(false);
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
-    setActiveClientRole(role);
-    api
-      .getMe()
-      .then(setActor)
-      .catch(() =>
-        setActor({
-          user_id: `usr-${role}`,
-          username: role,
-          role,
-          tenant_id: "starr-default",
-          permissions: DEFAULT_PERMS[role],
-        })
-      );
-  }, [role, isAuthenticated]);
+    let cancelled = false;
+    const restore = async () => {
+      const token = getStoredToken();
+      if (!token) {
+        if (!cancelled) setReady(true);
+        return;
+      }
+      try {
+        const me = await api.getMe();
+        if (cancelled) return;
+        setActor(me);
+        setRoleState(me.role);
+        setIsAuthenticated(true);
+      } catch {
+        if (!cancelled) resetSession();
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    };
+    void restore();
 
-  const signInAs = (next: UserRole) => {
-    setActiveClientRole(next);
-    setRoleState(next);
+    const onExpired = () => {
+      resetSession();
+      setReady(true);
+    };
+    window.addEventListener("starr-auth-expired", onExpired);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("starr-auth-expired", onExpired);
+    };
+  }, [resetSession]);
+
+  const signIn = async (username: string, password: string): Promise<AuthMeResponse> => {
+    const response = await api.login(username, password);
+    const me: AuthMeResponse = {
+      user_id: response.user_id,
+      username: response.username,
+      role: response.role,
+      tenant_id: response.tenant_id,
+      permissions: response.permissions,
+    };
+    setActor(me);
+    setRoleState(me.role);
     setIsAuthenticated(true);
-    window.sessionStorage.setItem("starr_role", next);
+    setReady(true);
+    return me;
   };
 
-  const signOut = () => {
-    setIsAuthenticated(false);
-    setActor(null);
-    window.sessionStorage.removeItem("starr_role");
+  const signOut = async () => {
+    await api.logout();
+    resetSession();
   };
 
-  const hasPermission = (perm: string) => {
-    const perms = actor?.permissions ?? DEFAULT_PERMS[role];
-    return perms.includes(perm);
-  };
+  const hasPermission = useCallback(
+    (perm: string): boolean => {
+      return actor?.permissions.includes(perm) ?? false;
+    },
+    [actor]
+  );
 
   return (
     <RoleContext.Provider
-      value={{ role, isAuthenticated, ready, actor, signInAs, signOut, hasPermission }}
+      value={{ role, isAuthenticated, ready, actor, signIn, signOut, hasPermission }}
     >
       {children}
     </RoleContext.Provider>

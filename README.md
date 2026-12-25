@@ -10,11 +10,11 @@ A focused enterprise claims-automation product within the broader JeevanVerse in
 
 ## Documentation
 
-- [`spec.md`](./spec.md) — product vision, problem, scope, novelty, requirements and acceptance criteria.
-- [`frontend.md`](./frontend.md) — Next.js UI architecture and implementation.
-- [`backend.md`](./backend.md) — FastAPI, ML/OCR, queues, adjudication, fraud and SOAP integration.
-- [`architecture.md`](./architecture.md) — system architecture, data flows and trust boundaries.
-- [`implementation-plan.md`](./implementation-plan.md) — build sequence and definition of done.
+- [`spec.md`](./docs/spec.md) — product vision, problem, scope, novelty, requirements and acceptance criteria.
+- [`frontend.md`](./docs/frontend.md) — Next.js UI architecture and implementation.
+- [`backend.md`](./docs/backend.md) — FastAPI, ML/OCR, queues, adjudication, fraud and SOAP integration.
+- [`architecture.md`](./docs/architecture.md) — system architecture, data flows and trust boundaries.
+- [`implementation-plan.md`](./docs/implementation-plan.md) — build sequence and definition of done.
 - [`.agent/skills/`](./.agent/skills/) — agent operating instructions by domain.
 
 ## Recommended stack
@@ -33,4 +33,18 @@ Next.js + TypeScript + Tailwind + shadcn/ui + React Three Fiber for selective 3D
 
 ## Quick start (target)
 
-See `frontend.md` and `backend.md` for commands and environment variables. The implementation agent should create the application code, tests, migrations, Docker Compose and deployment configuration from these specifications.
+See `docs/frontend.md` and `docs/backend.md` for commands and environment variables.
+
+## Rule Versions & M7 Evaluation Summary (2026-12-25)
+
+- **`rules-2026.1` (admissions before `2027-01-01`):** Original inpatient room-rent capping, proportionate deductions, cataract sub-limits, waiting periods, clause `5.1` non-payables, and plan/age co-pay.
+- **`rules-2027.1` (admissions on or after `2027-01-01`):** Adds `daycare` claim type (exempt from room-rent capping/proportionate deductions) and `+15%` non-network hospital co-pay added to age/plan co-pay with a `30%` total cap. Unknown network status routes to `query` (`MISSING_NETWORK_STATUS`) for officer resolution.
+
+| Scenario (M7 Regression Cases) | Rule Version | Claim Type | Network | Payable / Decision (Measured) |
+|---|---|---|---|---|
+| 1. Inpatient admitted `2026-12-31`, non-network, INR 20,000 | `rules-2026.1` | `inpatient` | `false` | INR 15,000.00 (`partial`, no 15% non-network co-pay) |
+| 2. Day-care cataract (`2027-02-01`, same-day, Suite Room 9,000 + Surgeon 21,000) | `rules-2027.1` | `daycare` | `true` | INR 30,000.00 (`approve`, room-rent cap exempted) |
+| 3. Day-care non-payables (`2027-01-20`, Admission kit 1,000 + Procedure 10,000) | `rules-2027.1` | `daycare` | `true` | INR 10,000.00 (`partial`, clause `5.1` applied) |
+| 4. Senior non-network (`2027-01-10`, 20% age + 15% non-network, INR 10,000) | `rules-2027.1` | `inpatient` | `false` | INR 7,000.00 (`partial`, capped at `30%`) |
+| 5. Smart 61+ non-network (`2027-01-10`, 10% age + 15% non-network, INR 10,000) | `rules-2027.1` | `inpatient` | `false` | INR 7,500.00 (`partial`, `25%` co-pay) |
+| 6. Eval day-care non-network (`network=false`, Cataract 20,000) | `rules-2027.1` | `daycare` | `false` | INR 17,000.00 (`partial`, `15%` non-network co-pay) |

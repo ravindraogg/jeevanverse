@@ -2,32 +2,116 @@ services:
   - type: web
     name: jeevanverse-starr-api
     runtime: docker
-    rootDir: backend
-    dockerfilePath: ./Dockerfile
-    plan: free
-    healthCheckPath: /health/live
+    rootDir: .
+    dockerfilePath: ./backend/Dockerfile
+    plan: starter
+    healthCheckPath: /health/ready
     envVars:
       - key: APP_ENV
         value: production
-      - key: DATABASE_URL
-        value: sqlite:///./starr_claims.db
-      - key: USE_LOCAL_QUEUE
+      - key: COOKIE_SECURE
         value: "true"
+      - key: USE_LOCAL_QUEUE
+        value: "false"
       - key: ENABLE_EVAL_ENDPOINT
         value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: BOOTSTRAP_USER_PASSWORD
+        sync: false
+      - key: EVAL_API_TOKEN
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_REGION
+        value: ap-south-1
       - key: LLM_PROVIDER
         value: gemini
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: GEMINI_API_KEY
         sync: false
-      - key: CORS_ORIGINS
-        sync: false
       - key: SOAP_WSDL_URL
-        value: https://d1zpa9eaxy19y4.cloudfront.net/core
+        sync: false
       - key: SOAP_NAMESPACE
         value: http://starrhealth.example/core/v1
       - key: SOAP_USERNAME
-        value: sandbox
+        sync: false
       - key: SOAP_PASSWORD
+        sync: false
+
+  - type: worker
+    name: jeevanverse-starr-worker
+    runtime: docker
+    rootDir: .
+    dockerfilePath: ./backend/Dockerfile
+    dockerCommand: sh -c "celery -A app.workers.celery_app worker --loglevel=info --concurrency=2"
+    plan: starter
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: USE_LOCAL_QUEUE
+        value: "false"
+      - key: ENABLE_EVAL_ENDPOINT
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: BOOTSTRAP_USER_PASSWORD
+        sync: false
+      - key: EVAL_API_TOKEN
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_REGION
+        value: ap-south-1
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SOAP_WSDL_URL
+        sync: false
+      - key: SOAP_NAMESPACE
+        value: http://starrhealth.example/core/v1
+      - key: SOAP_USERNAME
+        sync: false
+      - key: SOAP_PASSWORD
+        sync: false
+
+  - type: web
+    name: jeevanverse-starr-web
+    runtime: docker
+    rootDir: frontend
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /
+    envVars:
+      - key: NEXT_PUBLIC_API_BASE_URL
         sync: false

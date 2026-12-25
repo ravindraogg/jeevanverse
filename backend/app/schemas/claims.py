@@ -11,6 +11,11 @@ class ClaimSummary(BaseModel):
     policy_number: str
     plan_code: str | None = None
     claim_type: str
+    is_network_hospital: bool | None = None
+    policy_rule_version: str | None = None
+    network_updated_by: str | None = None
+    network_updated_at: datetime | None = None
+    network_update_reason: str | None = None
     status: str
     proposed_decision: str | None = None
     final_decision: str | None = None
@@ -60,6 +65,7 @@ class ExtractedFieldOut(BaseModel):
     document_id: str | None = None
     page_number: int | None = None
     bbox_json: list | None = None
+    ocr_block_index: int | None = None
     conflict_flag: bool = False
 
 
@@ -73,6 +79,8 @@ class FraudSignalOut(BaseModel):
     evidence_json: dict
     status: str
     review_reason: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
 
 
 class AdjudicationLineOut(BaseModel):
@@ -103,8 +111,14 @@ class AdjudicationOut(BaseModel):
     total_deductions: float
     payable_amount: float
     policy_clauses: list[str]
+    copay_breakdown_json: dict | None = None
     llm_reasoning_json: dict | None = None
     line_results: list[AdjudicationLineOut] = []
+
+
+class NetworkStatusUpdateRequest(BaseModel):
+    is_network_hospital: bool
+    reason: str = Field(min_length=3, max_length=1000)
 
 
 class OfficerDecisionRequest(BaseModel):
@@ -115,9 +129,9 @@ class OfficerDecisionRequest(BaseModel):
 
 
 class EvalClaimRequest(BaseModel):
-    claim_id: str
-    policy_number: str
-    files: list[str] = Field(min_length=1)
+    claim_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+    policy_number: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._/\-]+$")
+    files: list[str] = Field(min_length=1, max_length=10)
     network: bool = True
 
 
@@ -135,6 +149,7 @@ class EvalResultFields(BaseModel):
 
 class EvalResultPayload(BaseModel):
     decision: Literal["approve", "partial", "reject", "query"]
+    claim_type: Literal["inpatient", "daycare"] = "inpatient"
     payable_amount: float
     fields: EvalResultFields
     fraud_flags: list[str]

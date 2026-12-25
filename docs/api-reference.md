@@ -3,10 +3,8 @@
 Base URL (local): `http://localhost:8000`  
 All endpoints return JSON unless noted otherwise and include `X-Correlation-ID` in response headers.
 
-## Authentication & RBAC Headers
-Requests resolve the active actor and tenant using:
-- `X-Demo-Role`: `officer` (default) | `senior_reviewer` | `ops_manager` | `integration_admin` | `auditor`
-- `X-Tenant-ID`: Tenant identifier (default: `starr-default`)
+## Authentication & RBAC
+All protected endpoints require a signed session token issued by `POST /api/auth/login` (delivered via `Authorization: Bearer <token>` or the `jv_session` HttpOnly cookie). Actor identity, role (`officer`, `senior_reviewer`, `ops_manager`, `integration_admin`, `auditor`), and `tenant_id` are derived exclusively from the verified server-side session; client-supplied role or tenant headers are not accepted.
 
 ---
 
@@ -18,13 +16,21 @@ Liveness probe.
 - **Response (`200`):** `{"status": "ok"}`
 
 ### `GET /health/ready`
-Readiness probe; verifies database connectivity (`SELECT 1`).
+Readiness probe; verifies database connectivity, private storage read/write, and queue/Redis reachability.
 - **Auth:** None
-- **Response (`200`):** `{"status": "ready", "database": "ok"}`
+- **Response (`200` / `503`):** `{"status": "ready|not_ready", "dependencies": {"database": ..., "storage": ..., "queue": ...}}`
 
 ---
 
 ## 2. Auth & Permissions
+
+### `POST /api/auth/login`
+Authenticates a user against PBKDF2-SHA256 password hashes, sets the `jv_session` HttpOnly cookie, and returns a signed Bearer token.
+- **Body:** `{"username": "...", "password": "..."}`
+- **Response (`200`):** `{"access_token", "token_type", "expires_in", "user_id", "username", "role", "tenant_id", "permissions"}`
+
+### `POST /api/auth/logout`
+Clears the `jv_session` cookie.
 
 ### `GET /api/auth/me`
 Returns the current authenticated actor, role, tenant, and granted permission strings.
@@ -159,9 +165,9 @@ Returns the global tenant-scoped immutable audit log (most recent first).
 ## 7. SOAP Core Integration
 
 ### `GET /api/integrations/soap/health`
-Performs a live SOAP `Login` check against the configured endpoint and reports `Connected` or `Disconnected`.
-- **Roles:** Any valid role
-- **Response (`200`):** `{"status": "Connected|Disconnected", "endpoint": "...", "last_delivery_status": "..."}`
+Performs a SOAP `Login` session check against the configured endpoint and reports `Connected`, `Disconnected`, or `Unconfigured`.
+- **Roles:** `integration_admin`, `ops_manager`, `auditor`
+- **Response (`200`):** `{"status": "Connected|Disconnected|Unconfigured", "endpoint": "...", "last_delivery_status": "..."}`
 
 ### `GET /api/integrations/soap/deliveries`
 Lists recent SOAP decision delivery attempts and their reconciliation/reference status.
@@ -200,6 +206,7 @@ Returns evaluation status and normalized result when `ready`.
     "status": "queued|processing|ready|failed",
     "result": {
       "decision": "approve|partial|reject|query",
+      "claim_type": "inpatient|daycare",
       "payable_amount": 51300.0,
       "fields": {
         "patient_name": "Geeta Menon",

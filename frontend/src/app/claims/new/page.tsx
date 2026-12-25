@@ -13,6 +13,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { api, formatINR } from "@/lib/api/client";
+import { useRole } from "@/lib/auth/role-context";
 
 const GUIDELINES = [
   "Final hospital bill / invoice with itemized line amounts",
@@ -22,15 +23,16 @@ const GUIDELINES = [
 ];
 
 const PIPELINE_STEPS = [
-  "Uploaded & SHA-256 hashed in private storage",
-  "Queued for asynchronous document processing",
-  "V2 EfficientNet-B0 5-class page classification",
-  "Fraud signals + deterministic Decimal adjudication",
-  "Officer workbench ready with citations & audit trail",
+  "Uploaded, validated, and SHA-256 hashed in private storage",
+  "Queued as a durable processing job with stage tracking and retries",
+  "Text/OCR extraction with source page provenance & page classification",
+  "Policy lookup, fraud checks, and deterministic Decimal adjudication",
+  "Officer workbench ready with citations, evidence highlights & audit trail",
 ];
 
 export default function NewClaimPage() {
   const router = useRouter();
+  const { hasPermission } = useRole();
   const [policyNumber, setPolicyNumber] = useState("");
   const [claimNumber, setClaimNumber] = useState("");
   const [claimType, setClaimType] = useState("inpatient");
@@ -48,12 +50,19 @@ export default function NewClaimPage() {
 
   const addFiles = (incoming: FileList | null) => {
     if (!incoming) return;
-    const valid = Array.from(incoming).filter((f) => /\.(pdf|jpe?g|png)$/i.test(f.name));
+    const all = Array.from(incoming);
+    const valid = all.filter(
+      (f) => /\.(pdf|jpe?g|png)$/i.test(f.name) && f.size <= 20 * 1024 * 1024
+    );
     if (valid.length === 0) {
-      setError("Only PDF, JPG, JPEG, and PNG files are supported.");
+      setError("Only PDF, JPG, JPEG, and PNG files up to 20 MB are supported.");
       return;
     }
-    setError(null);
+    if (valid.length !== all.length) {
+      setError("Some files were skipped: unsupported type or larger than 20 MB.");
+    } else {
+      setError(null);
+    }
     setFiles((prev) => {
       const existing = new Set(prev.map((x) => `${x.name}:${x.size}`));
       return [...prev, ...valid.filter((f) => !existing.has(`${f.name}:${f.size}`))];
@@ -93,13 +102,21 @@ export default function NewClaimPage() {
       const created = await api.createClaim(fd);
       router.push(`/claims/${created.id}`);
     } catch (err) {
-      setError(String(err));
+      setError(err instanceof Error ? err.message : String(err));
       setSubmitting(false);
     }
   };
 
   const totalSizeMB = (files.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024)).toFixed(2);
   const billedPreview = totalBilled ? Number(totalBilled) : null;
+
+  if (!hasPermission("claims:create")) {
+    return (
+      <div className="p-6 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-sm text-amber-800 dark:text-amber-300">
+        Your current role does not have permission to onboard new claims.
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl space-y-5">

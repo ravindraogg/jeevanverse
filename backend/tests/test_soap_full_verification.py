@@ -53,7 +53,7 @@ def _status_xml(ref: str, status: str, payable: str) -> str:
 
 @pytest.mark.asyncio
 async def test_envelope_headers_and_auth():
-    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="sandbox", password="starr-sandbox")
+    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="test-soap-user", password="test-soap-pass")
     captured = []
 
     async def fake_post(self, url, content=None, headers=None, **kwargs):
@@ -71,7 +71,7 @@ async def test_envelope_headers_and_auth():
     assert login_url == ENDPOINT
     assert login_hdrs["Content-Type"] == "text/xml; charset=utf-8"
     assert login_hdrs["SOAPAction"] == f'"{NS}/Login"'
-    assert "<soapenv:Envelope" in login_body and "<v1:Username>sandbox</v1:Username>" in login_body
+    assert "<soapenv:Envelope" in login_body and "<v1:Username>test-soap-user</v1:Username>" in login_body
     _, status_body, status_hdrs = captured[1]
     assert status_hdrs["SOAPAction"] == f'"{NS}/GetClaimStatus"'
     assert "<v1:SessionToken>tok-1</v1:SessionToken>" in status_body
@@ -79,7 +79,7 @@ async def test_envelope_headers_and_auth():
 
 @pytest.mark.asyncio
 async def test_session_expiry_auto_renewal():
-    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="sandbox", password="starr-sandbox")
+    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="test-soap-user", password="test-soap-pass")
     mock_post = AsyncMock(
         side_effect=[
             httpx.Response(200, text=_login_xml("tok-expired")),
@@ -97,7 +97,7 @@ async def test_session_expiry_auto_renewal():
 
 @pytest.mark.asyncio
 async def test_timeout_retry_and_reconciliation():
-    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="sandbox", password="starr-sandbox")
+    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="test-soap-user", password="test-soap-pass")
     mock_post = AsyncMock(
         side_effect=[
             httpx.Response(200, text=_login_xml("tok-1")),
@@ -121,7 +121,7 @@ async def test_timeout_retry_and_reconciliation():
 
 @pytest.mark.asyncio
 async def test_idempotent_duplicate_submission_same_request_id():
-    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="sandbox", password="starr-sandbox")
+    client = StarrSoapClient(endpoint_url=ENDPOINT, namespace=NS, username="test-soap-user", password="test-soap-pass")
     seen_req_ids: dict[str, str] = {}
 
     async def fake_post(self, url, content=None, headers=None, **kwargs):

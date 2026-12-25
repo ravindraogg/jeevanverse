@@ -13,8 +13,8 @@ async def test_soap_session_refresh_and_get_policy():
     client = StarrSoapClient(
         endpoint_url=endpoint,
         namespace="http://starrhealth.example/core/v1",
-        username="sandbox",
-        password="starr-sandbox",
+        username="test-soap-user",
+        password="test-soap-pass",
         timeout_seconds=5.0,
     )
 

@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+frontend
+backend/storage
+backend/starr_claims.db
+backend/results.zip
+backend/.pytest_cache
+backend/**/__pycache__
+**/*.pyc
+**/__pycache__
+ml/artifacts
+ml/train*.py

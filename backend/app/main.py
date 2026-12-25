@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import auth, claims, eval as eval_api, health, metrics, policies
 from app.core.config import get_settings
 from app.core.logging import configure_logging, correlation_id_ctx
+from app.core.security import bootstrap_users
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.services.policies.loader import ensure_policies_loaded
@@ -17,10 +18,14 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    # Production schemas are owned by Alembic migrations (`alembic upgrade head`).
+    # Local SQLite/dev/test may bootstrap from metadata for developer convenience.
+    if settings.database_url.startswith("sqlite") and settings.app_env.lower() not in {"production", "prod"}:
+        Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         ensure_policies_loaded(db)
+        bootstrap_users(db)
     finally:
         db.close()
     yield
@@ -44,6 +49,11 @@ async def correlation_middleware(request: Request, call_next):
     try:
         response = await call_next(request)
         response.headers["X-Correlation-ID"] = cid
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
     finally:
         correlation_id_ctx.reset(token)

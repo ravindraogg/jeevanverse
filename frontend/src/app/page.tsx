@@ -68,7 +68,7 @@ export default function LandingPage() {
               href="/login"
               className="px-5 py-3 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
-              Quick Role Sign In
+              Sign in with assigned account
             </Link>
           </div>
 
@@ -83,7 +83,7 @@ export default function LandingPage() {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#14B8A6]" />
-              India-region ready
+              Hash-chained audit trail
             </span>
           </div>
         </div>

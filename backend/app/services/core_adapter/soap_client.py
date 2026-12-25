@@ -1,9 +1,9 @@
 import asyncio
 from dataclasses import dataclass
-from decimal import Decimal
-import random
-import time
+from decimal import Decimal, InvalidOperation
+import hashlib
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
 import httpx
 
@@ -36,8 +36,33 @@ class SoapSubmissionResult:
     payable_amount: Decimal | None = None
 
 
+_VALID_PLANS = {"SMART", "FAMILY", "SENIOR"}
+_VALID_SUBMISSION_STATUSES = {
+    "RECORDED",
+    "SUBMITTED",
+    "ACCEPTED",
+    "APPROVED",
+    "PARTIAL",
+    "REJECTED",
+    "QUERY",
+    "PENDING",
+    "PROCESSED",
+}
+# Session cache shared across client instances in the same worker process.
+# Keyed by (endpoint, namespace, username); never contains credentials.
+_SESSION_CACHE: dict[tuple[str, str, str, str], tuple[str, float, int]] = {}
+
+
+def reset_session_cache() -> None:
+    _SESSION_CACHE.clear()
+
+
+def _xml(value: object) -> str:
+    return escape(str(value), {'"': "&quot;", "'": "&apos;"})
+
+
 class StarrSoapClient:
-    """SOAP 1.1 client for Starr Health Core v1 with session caching, retry, and reconciliation."""
+    """SOAP 1.1 client for Starr Health Core v1 with strict parsing and reconciliation."""
 
     def __init__(
         self,
@@ -48,32 +73,46 @@ class StarrSoapClient:
         timeout_seconds: float | None = None,
     ) -> None:
         s = get_settings()
-        self.endpoint_url = endpoint_url or s.soap_wsdl_url
-        self.namespace = namespace or s.soap_namespace
-        self.username = username or s.soap_username
-        self.password = password or s.soap_password
+        self.endpoint_url = (endpoint_url or s.soap_wsdl_url or "").strip()
+        self.namespace = (namespace or s.soap_namespace or "").strip()
+        self.username = username if username is not None else s.soap_username
+        self.password = password if password is not None else s.soap_password
         self.timeout_seconds = timeout_seconds or s.soap_timeout_seconds
-
-        self._session_token: str | None = None
-        self._session_expires_at: float = 0.0
-        self._session_calls: int = 0
+        self.max_retries = max(1, int(s.soap_max_retries))
+        if not self.endpoint_url or not self.namespace:
+            raise SoapError("CONFIG_MISSING", "SOAP endpoint/namespace is not configured")
+        if not self.username or not self.password:
+            raise SoapError("CONFIG_MISSING", "SOAP credentials are not configured")
+        password_fingerprint = hashlib.sha256(self.password.encode("utf-8")).hexdigest()[:16]
+        self._session_key = (self.endpoint_url, self.namespace, self.username, password_fingerprint)
         self._lock = asyncio.Lock()
 
     def _build_envelope(self, body_xml: str) -> str:
         return (
             '<?xml version="1.0" encoding="utf-8"?>'
             '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
-            f'xmlns:v1="{self.namespace}">'
+            f'xmlns:v1="{_xml(self.namespace)}">'
             "<soapenv:Header/>"
             f"<soapenv:Body>{body_xml}</soapenv:Body>"
             "</soapenv:Envelope>"
         )
 
     def _parse_fault_or_root(self, xml_text: str) -> ET.Element:
-        root = ET.fromstring(xml_text)
-        for elem in root.iter():
-            if elem.tag.endswith("Fault") or elem.tag.endswith("faultstring"):
-                fault_text = "".join(elem.itertext()).strip()
+        if not xml_text or not xml_text.strip():
+            raise SoapError("EMPTY_RESPONSE", "SOAP endpoint returned an empty response", retryable=False)
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError as exc:
+            raise SoapError("INVALID_XML", "SOAP response was not valid XML", retryable=False) from exc
+        if root.tag.split("}")[-1] != "Envelope":
+            raise SoapError("INVALID_ENVELOPE", "SOAP response is missing an Envelope", retryable=False)
+        body = next((e for e in root if e.tag.split("}")[-1] == "Body"), None)
+        if body is None:
+            raise SoapError("INVALID_ENVELOPE", "SOAP response is missing a Body", retryable=False)
+        for elem in body.iter():
+            local = elem.tag.split("}")[-1].lower()
+            if local in {"fault", "faultstring"}:
+                fault_text = " ".join("".join(elem.itertext()).split()).strip()
                 upper = fault_text.upper()
                 if "SESSION_EXPIRED" in upper:
                     raise SoapError("SESSION_EXPIRED", fault_text, retryable=True)
@@ -83,14 +122,17 @@ class StarrSoapClient:
                     raise SoapError("POLICY_NOT_FOUND", fault_text, retryable=False)
                 if "INVALID_REQUEST" in upper:
                     raise SoapError("INVALID_REQUEST", fault_text, retryable=False)
-                raise SoapError("SOAP_FAULT", fault_text, retryable=False)
+                raise SoapError("SOAP_FAULT", fault_text or "SOAP Fault", retryable=False)
+        if len(list(body)) == 0:
+            raise SoapError("EMPTY_BODY", "SOAP response Body is empty", retryable=False)
         return root
 
     @staticmethod
     def _find_text(root: ET.Element, local_name: str) -> str | None:
         for elem in root.iter():
             if elem.tag.split("}")[-1] == local_name:
-                return elem.text
+                text = (elem.text or "").strip()
+                return text
         return None
 
     async def _post_soap(self, action: str, body_xml: str) -> ET.Element:
@@ -98,74 +140,176 @@ class StarrSoapClient:
         headers = {
             "Content-Type": "text/xml; charset=utf-8",
             "SOAPAction": f'"{self.namespace}/{action}"',
+            "Accept": "text/xml",
         }
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+        timeout = httpx.Timeout(
+            self.timeout_seconds,
+            connect=min(5.0, self.timeout_seconds),
+            read=self.timeout_seconds,
+        )
+        async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(self.endpoint_url, content=envelope, headers=headers)
-        if resp.status_code >= 500:
-            raise SoapError("HTTP_5XX", f"SOAP HTTP {resp.status_code}", retryable=True)
+        if resp.status_code >= 400:
+            # A SOAP Fault often travels with HTTP 400/500; inspect it first.
+            fault_codes = {
+                "SESSION_EXPIRED",
+                "SYSTEM_BUSY",
+                "POLICY_NOT_FOUND",
+                "INVALID_REQUEST",
+                "SOAP_FAULT",
+                "AUTH_FAILED",
+            }
+            if resp.text and resp.text.strip():
+                try:
+                    self._parse_fault_or_root(resp.text)
+                except SoapError as exc:
+                    if exc.code in fault_codes:
+                        raise
+            retryable = resp.status_code >= 500 or resp.status_code in {408, 429}
+            code = "HTTP_5XX" if resp.status_code >= 500 else "HTTP_4XX"
+            raise SoapError(code, f"SOAP HTTP {resp.status_code}", retryable=retryable)
         return self._parse_fault_or_root(resp.text)
 
     async def _ensure_session(self, force_refresh: bool = False) -> str:
         async with self._lock:
-            now = time.monotonic()
+            now = asyncio.get_running_loop().time()
+            cached = _SESSION_CACHE.get(self._session_key)
             if (
                 not force_refresh
-                and self._session_token
-                and now < self._session_expires_at
-                and self._session_calls < 23
+                and cached is not None
+                and cached[0]
+                and now < cached[1]
+                and cached[2] < 23
             ):
-                self._session_calls += 1
-                return self._session_token
+                _SESSION_CACHE[self._session_key] = (cached[0], cached[1], cached[2] + 1)
+                return cached[0]
 
             body = (
-                f"<v1:Login><v1:Username>{self.username}</v1:Username>"
-                f"<v1:Password>{self.password}</v1:Password></v1:Login>"
+                f"<v1:Login><v1:Username>{_xml(self.username)}</v1:Username>"
+                f"<v1:Password>{_xml(self.password)}</v1:Password></v1:Login>"
             )
             root = await self._post_soap("Login", body)
             token = self._find_text(root, "SessionToken")
-            expires_raw = self._find_text(root, "ExpiresInSeconds") or "300"
-            if not token:
-                raise SoapError("AUTH_FAILED", "No SessionToken returned by SOAP Login", retryable=False)
-            self._session_token = token
-            self._session_expires_at = now + max(30, int(expires_raw) - 20)
-            self._session_calls = 1
+            expires_raw = self._find_text(root, "ExpiresInSeconds")
+            if not token or not expires_raw:
+                raise SoapError("AUTH_FAILED", "SOAP Login response is missing session fields", retryable=False)
+            try:
+                expires_in = int(expires_raw)
+            except ValueError as exc:
+                raise SoapError("INVALID_RESPONSE", "SOAP Login ExpiresInSeconds is invalid", retryable=False) from exc
+            if expires_in <= 0:
+                raise SoapError("INVALID_RESPONSE", "SOAP Login ExpiresInSeconds must be positive", retryable=False)
+            _SESSION_CACHE[self._session_key] = (token, now + max(30, expires_in - 20), 1)
             return token
 
-    async def _call_with_retry(self, action: str, body_builder, max_attempts: int = 3) -> ET.Element:
+    def _invalidate_session(self) -> None:
+        _SESSION_CACHE.pop(self._session_key, None)
+
+    async def _call_with_retry(self, action: str, body_builder, max_attempts: int | None = None) -> ET.Element:
+        attempts = max_attempts or self.max_retries
         last_err: Exception | None = None
-        for attempt in range(1, max_attempts + 1):
-            token = await self._ensure_session(force_refresh=(attempt > 1 and isinstance(last_err, SoapError) and last_err.code == "SESSION_EXPIRED"))
+        for attempt in range(1, attempts + 1):
+            force_refresh = attempt > 1 and isinstance(last_err, SoapError) and last_err.code == "SESSION_EXPIRED"
+            if force_refresh:
+                self._invalidate_session()
             try:
+                token = await self._ensure_session(force_refresh=force_refresh)
                 return await self._post_soap(action, body_builder(token))
             except (httpx.TimeoutException, httpx.TransportError) as exc:
-                last_err = exc
+                last_err = SoapError("TRANSPORT_ERROR", f"SOAP {action} transport failure", retryable=True)
+                _ = exc
             except SoapError as exc:
                 last_err = exc
+                if exc.code == "SESSION_EXPIRED":
+                    self._invalidate_session()
                 if not exc.retryable:
                     raise
-            if attempt < max_attempts:
-                delay = (0.5 * (2 ** (attempt - 1))) + random.uniform(0.05, 0.25)
+            if attempt < attempts:
+                delay = (0.5 * (2 ** (attempt - 1))) + (0.05 * attempt)
                 await asyncio.sleep(delay)
-        raise SoapError("MAX_RETRIES", f"SOAP {action} failed after {max_attempts} attempts: {last_err}", retryable=True)
+        if isinstance(last_err, SoapError):
+            raise SoapError("MAX_RETRIES", f"SOAP {action} failed after {attempts} attempts: {last_err.code}", retryable=True)
+        raise SoapError("MAX_RETRIES", f"SOAP {action} failed after {attempts} attempts", retryable=True)
 
     async def get_policy(self, policy_number: str) -> SoapPolicyInfo:
         root = await self._call_with_retry(
             "GetPolicy",
             lambda tok: (
-                f"<v1:GetPolicy><v1:SessionToken>{tok}</v1:SessionToken>"
-                f"<v1:PolicyNumber>{policy_number}</v1:PolicyNumber></v1:GetPolicy>"
+                f"<v1:GetPolicy><v1:SessionToken>{_xml(tok)}</v1:SessionToken>"
+                f"<v1:PolicyNumber>{_xml(policy_number)}</v1:PolicyNumber></v1:GetPolicy>"
             ),
         )
+        policy = self._find_text(root, "PolicyNumber") or ""
+        plan = (self._find_text(root, "Plan") or "").upper()
+        member_name = self._find_text(root, "MemberName") or ""
+        age_raw = self._find_text(root, "Age")
+        gender = self._find_text(root, "Gender") or ""
+        dob = self._find_text(root, "DateOfBirth") or ""
+        sum_raw = self._find_text(root, "SumInsured")
+        start_date = self._find_text(root, "FirstPolicyStartDate") or ""
+        if not policy or not plan or plan not in _VALID_PLANS or not member_name:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetPolicy response is missing required policy fields", retryable=False)
+        try:
+            age = int(age_raw) if age_raw is not None else -1
+        except ValueError as exc:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetPolicy Age is invalid", retryable=False) from exc
+        if age < 0:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetPolicy response is missing a valid Age", retryable=False)
+        try:
+            sum_insured = Decimal(sum_raw or "0")
+        except InvalidOperation as exc:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetPolicy SumInsured is invalid", retryable=False) from exc
+        if sum_insured <= 0:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetPolicy SumInsured must be positive", retryable=False)
+        if not start_date:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetPolicy response is missing FirstPolicyStartDate", retryable=False)
+        if not gender or not dob:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetPolicy response is missing member demographics", retryable=False)
         return SoapPolicyInfo(
-            policy_number=self._find_text(root, "PolicyNumber") or policy_number,
-            plan=(self._find_text(root, "Plan") or "SMART").upper(),
-            member_name=self._find_text(root, "MemberName") or "",
-            age=int(self._find_text(root, "Age") or 0),
-            gender=self._find_text(root, "Gender") or "",
-            date_of_birth=self._find_text(root, "DateOfBirth") or "",
-            sum_insured=Decimal(self._find_text(root, "SumInsured") or "0"),
-            first_policy_start_date=self._find_text(root, "FirstPolicyStartDate") or "",
+            policy_number=policy,
+            plan=plan,
+            member_name=member_name,
+            age=age,
+            gender=gender,
+            date_of_birth=dob,
+            sum_insured=sum_insured,
+            first_policy_start_date=start_date,
         )
+
+    async def _submit_once(
+        self,
+        *,
+        claim_id: str,
+        decision: str,
+        payable_amount: Decimal,
+        remarks: str,
+        request_id: str,
+        token: str,
+    ) -> ET.Element:
+        body = (
+            "<v1:SubmitClaimDecision>"
+            f"<v1:SessionToken>{_xml(token)}</v1:SessionToken>"
+            f"<v1:ClaimId>{_xml(claim_id)}</v1:ClaimId>"
+            f"<v1:Decision>{_xml(decision.upper())}</v1:Decision>"
+            f"<v1:PayableAmount>{_xml(payable_amount)}</v1:PayableAmount>"
+            f"<v1:Remarks>{_xml(remarks)}</v1:Remarks>"
+            f"<v1:RequestId>{_xml(request_id)}</v1:RequestId>"
+            "</v1:SubmitClaimDecision>"
+        )
+        return await self._post_soap("SubmitClaimDecision", body)
+
+    def _parse_submission(self, root: ET.Element) -> SoapSubmissionResult:
+        reference = self._find_text(root, "ReferenceNumber") or ""
+        status = (self._find_text(root, "Status") or "").upper()
+        if not reference or not status:
+            raise SoapError(
+                "INVALID_RESPONSE",
+                "SOAP SubmitClaimDecision response is missing ReferenceNumber or Status",
+                retryable=False,
+            )
+        if status not in _VALID_SUBMISSION_STATUSES:
+            raise SoapError("INVALID_RESPONSE", f"Unexpected SOAP submission status: {status}", retryable=False)
+        return SoapSubmissionResult(reference_number=reference, status=status)
 
     async def submit_claim_decision(
         self,
@@ -176,45 +320,64 @@ class StarrSoapClient:
         remarks: str,
         request_id: str,
     ) -> SoapSubmissionResult:
-        try:
-            root = await self._call_with_retry(
-                "SubmitClaimDecision",
-                lambda tok: (
-                    f"<v1:SubmitClaimDecision>"
-                    f"<v1:SessionToken>{tok}</v1:SessionToken>"
-                    f"<v1:ClaimId>{claim_id}</v1:ClaimId>"
-                    f"<v1:Decision>{decision.upper()}</v1:Decision>"
-                    f"<v1:PayableAmount>{payable_amount}</v1:PayableAmount>"
-                    f"<v1:Remarks>{remarks}</v1:Remarks>"
-                    f"<v1:RequestId>{request_id}</v1:RequestId>"
-                    f"</v1:SubmitClaimDecision>"
-                ),
-            )
-            return SoapSubmissionResult(
-                reference_number=self._find_text(root, "ReferenceNumber") or "",
-                status=self._find_text(root, "Status") or "SUBMITTED",
-            )
-        except SoapError:
-            # Reconcile before failing if submission outcome was uncertain
+        # Reconcile an existing request id before any retry (idempotent replay).
+        last_err: Exception | None = None
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                token = await self._ensure_session(force_refresh=attempt > 1 and isinstance(last_err, SoapError) and last_err.code == "SESSION_EXPIRED")
+                root = await self._submit_once(
+                    claim_id=claim_id,
+                    decision=decision,
+                    payable_amount=payable_amount,
+                    remarks=remarks,
+                    request_id=request_id,
+                    token=token,
+                )
+                return self._parse_submission(root)
+            except (httpx.TimeoutException, httpx.TransportError):
+                last_err = SoapError("TRANSPORT_ERROR", "SOAP SubmitClaimDecision transport failure", retryable=True)
+            except SoapError as exc:
+                last_err = exc
+                if exc.code == "SESSION_EXPIRED":
+                    self._invalidate_session()
+                if not exc.retryable:
+                    raise
+            # Outcome is uncertain: query status before replaying the submission.
             try:
                 status_res = await self.get_claim_status(claim_id)
                 if status_res.reference_number:
                     return status_res
             except Exception:
                 pass
-            raise
+            if attempt < self.max_retries:
+                await asyncio.sleep((0.5 * (2 ** (attempt - 1))) + (0.05 * attempt))
+        # Final reconciliation attempt before reporting failure.
+        try:
+            status_res = await self.get_claim_status(claim_id)
+            if status_res.reference_number:
+                return status_res
+        except Exception:
+            pass
+        code = last_err.code if isinstance(last_err, SoapError) else "TRANSPORT_ERROR"
+        raise SoapError("SUBMIT_UNCERTAIN", f"SOAP SubmitClaimDecision outcome uncertain after {self.max_retries} attempts ({code})", retryable=True)
 
     async def get_claim_status(self, claim_id: str) -> SoapSubmissionResult:
         root = await self._call_with_retry(
             "GetClaimStatus",
             lambda tok: (
-                f"<v1:GetClaimStatus><v1:SessionToken>{tok}</v1:SessionToken>"
-                f"<v1:ClaimId>{claim_id}</v1:ClaimId></v1:GetClaimStatus>"
+                f"<v1:GetClaimStatus><v1:SessionToken>{_xml(tok)}</v1:SessionToken>"
+                f"<v1:ClaimId>{_xml(claim_id)}</v1:ClaimId></v1:GetClaimStatus>"
             ),
         )
         amt_text = self._find_text(root, "PayableAmount")
-        return SoapSubmissionResult(
-            reference_number=self._find_text(root, "ReferenceNumber") or "",
-            status=self._find_text(root, "Status") or "UNKNOWN",
-            payable_amount=Decimal(amt_text) if amt_text else None,
-        )
+        status = (self._find_text(root, "Status") or "").upper()
+        reference = self._find_text(root, "ReferenceNumber") or ""
+        if not status:
+            raise SoapError("INVALID_RESPONSE", "SOAP GetClaimStatus response is missing Status", retryable=False)
+        payable: Decimal | None = None
+        if amt_text:
+            try:
+                payable = Decimal(amt_text)
+            except InvalidOperation:
+                payable = None
+        return SoapSubmissionResult(reference_number=reference, status=status, payable_amount=payable)

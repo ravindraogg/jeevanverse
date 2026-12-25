@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ChevronDown,
@@ -43,21 +43,21 @@ export default function AuditLogPage() {
   const [roleFilter, setRoleFilter] = useState("ALL");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const load = () => {
+  const load = useCallback(() => {
     setError(null);
     setLoading(true);
     api
       .listGlobalAudit()
       .then(setEvents)
-      .catch((e) => setError(String(e)))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
-  };
+  }, []);
 
   useEffect(() => {
     if (hasPermission("audit:read")) {
       load();
     }
-  }, [hasPermission]);
+  }, [hasPermission, load]);
 
   const eventTypes = useMemo(
     () => Array.from(new Set(events.map((e) => e.event_type))).sort(),

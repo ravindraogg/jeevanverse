@@ -1,14 +1,18 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import Actor, Role, get_current_actor, require_roles
 from app.db.session import get_db
-from app.models.claims import AuditEvent, Claim, FraudSignal, SoapDelivery
-from app.services.audit import record_audit_event
+from app.models.claims import AdjudicationRun, AuditEvent, Claim, FraudSignal, SoapDelivery
+from app.services.audit import record_audit_event, verify_audit_chain
 from app.services.classification.v2_classifier import get_model_status
 from app.services.core_adapter.soap_client import StarrSoapClient
+from app.workers.celery_app import QueueUnavailableError, enqueue_soap_delivery
 
 router = APIRouter(prefix="/api", tags=["metrics"])
 
@@ -19,13 +23,14 @@ class FraudReviewRequest(BaseModel):
 
 
 @router.get("/metrics/model")
-def get_classifier_model_status() -> dict:
+def get_classifier_model_status(actor: Actor = Depends(get_current_actor)) -> dict:
+    _ = actor
     return get_model_status()
 
 
 @router.get("/metrics/operations")
 def get_operations_metrics(
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = Depends(require_roles(Role.OPS_MANAGER, Role.INTEGRATION_ADMIN, Role.AUDITOR)),
     db: Session = Depends(get_db),
 ) -> dict:
     status_rows = (
@@ -77,10 +82,23 @@ def list_global_audit(
             "actor_role": e.actor_role,
             "correlation_id": e.correlation_id,
             "payload": e.payload_json,
+            "prev_hash": e.prev_hash,
+            "event_hash": e.event_hash,
             "created_at": e.created_at.isoformat(),
         }
         for e in events
     ]
+
+
+@router.get("/audit/verify")
+def verify_audit(
+    actor: Actor = Depends(
+        require_roles(Role.AUDITOR, Role.OPS_MANAGER, Role.SENIOR_REVIEWER)
+    ),
+    db: Session = Depends(get_db),
+) -> dict:
+    valid, error = verify_audit_chain(db, actor.tenant_id)
+    return {"valid": valid, "error": error, "tenant_id": actor.tenant_id}
 
 
 @router.post("/claims/{claim_id}/fraud/{signal_id}/review")
@@ -103,39 +121,109 @@ def review_fraud_signal(
     )
     if not sig:
         raise HTTPException(status_code=404, detail="Fraud signal not found")
+    claim = db.query(Claim).filter(Claim.id == claim_id, Claim.tenant_id == actor.tenant_id).first()
+    if not claim:
+        raise HTTPException(status_code=404, detail="Claim not found")
+    prior_status = sig.status
+    prior_claim_status = claim.status
+    prior_risk_level = claim.risk_level
     sig.status = body.status
-    sig.review_reason = body.reason
+    sig.review_reason = body.reason.strip()
     sig.reviewed_by = actor.user_id
+    sig.reviewed_at = datetime.now(UTC)
+
+    all_signals = db.query(FraudSignal).filter(FraudSignal.claim_id == claim.id).all()
+    active_signals = [s for s in all_signals if s.status in {"open", "escalated"}]
+    if active_signals:
+        claim.risk_level = (
+            "high"
+            if any(s.severity == "high" or s.status == "escalated" for s in active_signals)
+            else "medium"
+        )
+    else:
+        claim.risk_level = "low"
+    if claim.status != "decided":
+        latest_adj = (
+            db.query(AdjudicationRun)
+            .filter(AdjudicationRun.claim_id == claim.id)
+            .order_by(AdjudicationRun.created_at.desc())
+            .first()
+        )
+        claim.status = (
+            "needs_review"
+            if active_signals
+            or claim.proposed_decision == "query"
+            or (latest_adj is not None and latest_adj.decision == "query")
+            else "ready"
+        )
+
     record_audit_event(
         db,
         event_type="fraud_signal_reviewed",
         actor_id=actor.user_id,
-        actor_role=actor.role,
+        actor_role=actor.role.value,
         claim_id=claim_id,
         tenant_id=actor.tenant_id,
-        payload={"signal_id": signal_id, "status": body.status, "reason": body.reason},
+        payload={
+            "signal_id": signal_id,
+            "prior_status": prior_status,
+            "status": body.status,
+            "reason": body.reason.strip(),
+            "prior_claim_status": prior_claim_status,
+            "claim_status": claim.status,
+            "prior_risk_level": prior_risk_level,
+            "risk_level": claim.risk_level,
+            "open_signal_count": len(active_signals),
+            "review_version": "fraud-review-2026.1",
+        },
     )
     db.commit()
-    return {"id": sig.id, "status": sig.status, "review_reason": sig.review_reason}
+    return {
+        "id": sig.id,
+        "status": sig.status,
+        "review_reason": sig.review_reason,
+        "reviewer": sig.reviewed_by,
+        "reviewed_at": sig.reviewed_at.isoformat() if sig.reviewed_at else None,
+        "claim_status": claim.status,
+        "risk_level": claim.risk_level,
+    }
 
 
 @router.get("/integrations/soap/health")
-async def soap_health(db: Session = Depends(get_db)) -> dict:
-    client = StarrSoapClient()
-    last_delivery = db.query(SoapDelivery).order_by(SoapDelivery.updated_at.desc()).first()
+async def soap_health(
+    actor: Actor = Depends(require_roles(Role.INTEGRATION_ADMIN, Role.OPS_MANAGER, Role.AUDITOR)),
+    db: Session = Depends(get_db),
+) -> dict:
+    settings = get_settings()
+    last_delivery = (
+        db.query(SoapDelivery)
+        .join(Claim, SoapDelivery.claim_id == Claim.id)
+        .filter(Claim.tenant_id == actor.tenant_id)
+        .order_by(SoapDelivery.updated_at.desc())
+        .first()
+    )
+    last_status = last_delivery.status if last_delivery else None
+    if not settings.soap_wsdl_url or not settings.soap_username or not settings.soap_password:
+        return {
+            "status": "Unconfigured",
+            "endpoint": settings.soap_wsdl_url or "",
+            "last_delivery_status": last_status,
+        }
     try:
-        await client._ensure_session(force_refresh=True)
+        client = StarrSoapClient()
+        await client._ensure_session(force_refresh=False)
         return {
             "status": "Connected",
             "endpoint": client.endpoint_url,
-            "last_delivery_status": last_delivery.status if last_delivery else None,
+            "last_delivery_status": last_status,
         }
     except Exception as exc:
+        code = getattr(exc, "code", type(exc).__name__)
         return {
             "status": "Disconnected",
-            "endpoint": client.endpoint_url,
-            "error": str(exc),
-            "last_delivery_status": last_delivery.status if last_delivery else None,
+            "endpoint": settings.soap_wsdl_url,
+            "error": f"SOAP session check failed ({code})",
+            "last_delivery_status": last_status,
         }
 
 
@@ -163,6 +251,9 @@ def list_soap_deliveries(
             "reference_number": d.reference_number,
             "attempts": d.attempts,
             "last_error": d.last_error,
+            "last_attempt_at": d.last_attempt_at.isoformat() if d.last_attempt_at else None,
+            "next_retry_at": d.next_retry_at.isoformat() if d.next_retry_at else None,
+            "reconciled_at": d.reconciled_at.isoformat() if d.reconciled_at else None,
             "updated_at": d.updated_at.isoformat(),
         }
         for d in rows
@@ -183,38 +274,37 @@ async def retry_soap_delivery(
     )
     if not delivery:
         raise HTTPException(status_code=404, detail="SOAP delivery record not found")
-
     claim = db.query(Claim).filter(Claim.id == delivery.claim_id).first()
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
+    if delivery.status in {"pending", "retry_scheduled"}:
+        return {"id": delivery.id, "status": delivery.status, "reference_number": delivery.reference_number}
+    if delivery.status in {"RECORDED", "SUBMITTED", "ACCEPTED", "APPROVED", "PARTIAL", "REJECTED", "QUERY", "PROCESSED"} and delivery.reference_number:
+        raise HTTPException(status_code=409, detail="SOAP delivery already has a terminal reference; replay blocked")
 
-    delivery.attempts += 1
-    try:
-        res = await StarrSoapClient().submit_claim_decision(
-            claim_id=claim.claim_number,
-            decision=delivery.decision,
-            payable_amount=delivery.payable_amount,
-            remarks=f"Admin retry by {actor.username}",
-            request_id=delivery.request_id,
-        )
-        delivery.status = res.status
-        delivery.reference_number = res.reference_number
-        delivery.last_error = None
-        claim.soap_status = res.status
-        claim.soap_reference = res.reference_number
-    except Exception as exc:
-        delivery.status = "failed"
-        delivery.last_error = str(exc)
-        claim.soap_status = "failed"
-
+    delivery.status = "pending"
+    delivery.next_retry_at = datetime.now(UTC)
+    delivery.last_error = None
+    claim.soap_status = "pending"
     record_audit_event(
         db,
-        event_type="soap_delivery_retry",
+        event_type="soap_delivery_retry_requested",
         actor_id=actor.user_id,
-        actor_role=actor.role,
+        actor_role=actor.role.value,
         claim_id=claim.id,
         tenant_id=actor.tenant_id,
-        payload={"delivery_id": delivery.id, "status": delivery.status},
+        payload={"delivery_id": delivery.id, "request_id": delivery.request_id},
     )
     db.commit()
+    try:
+        enqueue_soap_delivery(delivery.id)
+    except QueueUnavailableError as exc:
+        delivery = db.query(SoapDelivery).filter(SoapDelivery.id == delivery_id).first()
+        if delivery is not None:
+            delivery.status = "failed"
+            delivery.last_error = "SOAP delivery queue unavailable"
+            delivery.next_retry_at = None
+        claim.soap_status = "failed"
+        db.commit()
+        raise HTTPException(status_code=503, detail="SOAP delivery queue unavailable; retry not queued") from exc
     return {"id": delivery.id, "status": delivery.status, "reference_number": delivery.reference_number}

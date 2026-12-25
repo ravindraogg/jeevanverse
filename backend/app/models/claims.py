@@ -26,15 +26,36 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(64), index=True, default="starr-default")
+    username: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(32), index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
 class Claim(Base):
     __tablename__ = "claims"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
     claim_number: Mapped[str] = mapped_column(String(64), index=True, unique=True)
     tenant_id: Mapped[str] = mapped_column(String(64), index=True, default="starr-default")
+    eval_claim_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True, index=True)
+    eval_request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    bill_fingerprint: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     policy_number: Mapped[str] = mapped_column(String(64), index=True)
     plan_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     claim_type: Mapped[str] = mapped_column(String(32), default="inpatient")
+    is_network_hospital: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    policy_rule_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    network_updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    network_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    network_update_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), index=True, default="queued")
     proposed_decision: Mapped[str | None] = mapped_column(String(32), nullable=True)
     final_decision: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -99,6 +120,15 @@ class ProcessingJob(Base):
     current_stage: Mapped[str] = mapped_column(String(64), default="queued")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3)
+    replay_count: Mapped[int] = mapped_column(Integer, default=0)
+    stage_timings_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dead_lettered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
@@ -115,6 +145,7 @@ class ExtractedField(Base):
     document_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bbox_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    ocr_block_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     conflict_flag: Mapped[bool] = mapped_column(Boolean, default=False)
 
     claim: Mapped["Claim"] = relationship(back_populates="extracted_fields")
@@ -151,6 +182,7 @@ class FraudSignal(Base):
     status: Mapped[str] = mapped_column(String(32), default="open")
     review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     claim: Mapped["Claim"] = relationship(back_populates="fraud_signals")
@@ -185,6 +217,7 @@ class AdjudicationRun(Base):
     total_deductions: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     payable_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     policy_clauses: Mapped[list] = mapped_column(JSON, default=list)
+    copay_breakdown_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     llm_reasoning_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
@@ -245,6 +278,9 @@ class SoapDelivery(Base):
     reference_number: Mapped[str | None] = mapped_column(String(128), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
@@ -260,4 +296,6 @@ class AuditEvent(Base):
     event_type: Mapped[str] = mapped_column(String(64), index=True)
     correlation_id: Mapped[str] = mapped_column(String(64), default="-")
     payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

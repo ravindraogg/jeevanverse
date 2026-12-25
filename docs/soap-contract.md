@@ -10,7 +10,7 @@
 - **Note:** `GET /` and `GET /?wsdl` return plain-text service documentation (not an XML WSDL document). The adapter therefore constructs and parses SOAP 1.1 XML envelopes directly.
 
 ## Credentials & Session Lifecycle
-- **Sandbox credentials:** `sandbox` / `starr-sandbox` (configured via `SOAP_USERNAME` / `SOAP_PASSWORD`).
+- **Credentials:** supplied only through deployment environment / secret manager (`SOAP_USERNAME`, `SOAP_PASSWORD`); no shared credential is stored in the repository.
 - **Session expiry:** `300` seconds (5 minutes) or `25` calls.
 - **Latency:** Responses take 2 to 6 seconds.
 

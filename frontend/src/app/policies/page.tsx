@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
+import { useRole } from "@/lib/auth/role-context";
 
 const PAGE_SIZE = 5;
 
@@ -83,6 +84,7 @@ function getMajor(clauseId: string): string {
 }
 
 export default function PoliciesPage() {
+  const { hasPermission } = useRole();
   const [chunks, setChunks] = useState<PolicyClause[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -95,13 +97,18 @@ export default function PoliciesPage() {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!hasPermission("policies:read")) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setError(null);
     api
       .listPolicies()
       .then(setChunks)
-      .catch((e) => setError(String(e)))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
-  }, []);
+  }, [hasPermission]);
 
   const planCounts = useMemo(() => {
     const map: Record<string, number> = { ALL: chunks.length };
@@ -167,6 +174,14 @@ export default function PoliciesPage() {
       // Clipboard may be unavailable in non-HTTPS contexts
     }
   };
+
+  if (!hasPermission("policies:read")) {
+    return (
+      <div className="p-6 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-sm text-amber-800 dark:text-amber-300">
+        Your current role does not have permission to view policy clauses.
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl space-y-5">

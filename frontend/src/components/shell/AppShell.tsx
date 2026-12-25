@@ -30,7 +30,7 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { role, isAuthenticated, ready, signOut, hasPermission } = useRole();
+  const { role, actor, isAuthenticated, ready, signOut, hasPermission } = useRole();
   const { theme, toggleTheme } = useTheme();
 
   const isPublicPage = pathname === "/" || pathname === "/login";
@@ -55,14 +55,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (!item.perm) return true;
-    if (item.href === "/settings/integrations" && (role === "ops_manager" || role === "auditor")) {
-      return true;
-    }
     return hasPermission(item.perm);
   });
 
-  const handleSignOut = () => {
-    signOut();
+  const handleSignOut = async () => {
+    await signOut();
     router.push("/login");
   };
 
@@ -119,7 +116,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {ROLE_LABELS[role]}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Tenant: starr-default
+              {actor?.username ?? "Authenticated user"}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              Tenant: {actor?.tenant_id ?? "—"}
             </div>
           </div>
           <button
@@ -146,7 +146,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-2.5">
             <span className="hidden sm:inline px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300">
-              India Region (ap-south-1)
+              Tenant {actor?.tenant_id ?? "—"}
             </span>
             <button
               type="button"
